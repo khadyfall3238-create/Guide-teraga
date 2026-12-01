@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Teranga Drive GPS – Interface Voiture</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    :root {
+      --primary: #0b6b3a;
+      --accent: #f2c230;
+      --danger: #e74c3c;
+      --bg: #0a0a0a;
+      --surface: #141414;
+      --card: #1e1e1e;
+      --text: #f0f0f0;
+      --text-muted: #888;
+      --border: #2a2a2a;
+      --shadow: 0 8px 32px rgba(0,0,0,0.6);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      overflow: hidden;
+      touch-action: manipulation;
+    }
+    .dashboard {
+      display: grid;
+      grid-template-rows: 60px 1fr 110px;
+      height: 100vh;
+      width: 100vw;
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      z-index: 100;
+    }
+    .status-row { display: flex; gap: 14px; align-items: center; font-size: 13px; font-weight: 700; }
+    .pill { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 20px; font-size: 12px; }
+    .pill.off { background: rgba(231,76,60,0.15); color: #ff7675; border: 1px solid var(--danger); }
+    .pill.on { background: rgba(11,107,58,0.2); color: #55efc4; border: 1px solid var(--primary); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; animation: blink 1.2s infinite; }
+    .pill.off .dot { animation: none; opacity: 0.5; }
+    @keyframes blink { 0%,100% {opacity:1;} 50% {opacity:0.3;} }
+    #clock { font-variant-numeric: tabular-nums; font-weight: 700; }
+
+    .main { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+    .content { flex: 1; display: grid; grid-template-columns: 1fr 300px; overflow: hidden; min-height: 0; }
+    @media (max-width: 900px) {
+      .content { grid-template-columns: 1fr; }
+      .avatar-sidebar { display: none; }
+    }
+    .left-col { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+    .top-row { display: flex; gap: 10px; padding: 10px; flex: 1; min-height: 0; }
+    .side-stack { display: flex; flex-direction: column; gap: 10px; width: 300px; flex-shrink: 0; }
+    @media (max-width: 700px) {
+      .top-row { flex-direction: column; }
+      .side-stack { width: 100%; flex-direction: row; }
+    }
+
+    .camera-wrap {
+      position: relative; width: 100%; height: 170px; background: #000; border-radius: 14px;
+      overflow: hidden; display: flex; align-items: center; justify-content: center;
+      border: 1px solid var(--border); flex-shrink: 0;
+    }
+    .camera-wrap video { width: 100%; height: 100%; object-fit: cover; opacity: 0.6; }
+    .camera-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+    .camera-overlay {
+      position: absolute; inset: 0; background: rgba(0,0,0,0.45);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; z-index: 2;
+    }
+    #map { flex: 1; min-height: 120px; border-radius: 14px; border: 1px solid var(--border); background: #111; }
+
+    .chat-zone {
+      flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto;
+      border-radius: 14px; border: 1px solid var(--border);
+      background: radial-gradient(circle at 50% 30%, rgba(20,20,20,0.5) 0%, rgba(10,10,10,1) 80%);
+    }
+    .msg { max-width: 85%; padding: 12px 16px; border-radius: 16px; line-height: 1.5; font-size: 15px; animation: slideIn 0.35s ease; box-shadow: var(--shadow); white-space: pre-line; }
+    @keyframes slideIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .msg.guide { background: var(--surface); border: 1px solid var(--border); align-self: flex-start; border-bottom-left-radius: 4px; }
+    .msg.guide.client-mode { border-color: var(--danger); background: rgba(231,76,60,0.12); color: #ff7675; }
+    .msg.touriste { background: var(--primary); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+    .msg.system { background: transparent; color: var(--text-muted); font-size: 12px; align-self: center; text-align: center; padding: 6px; box-shadow: none; }
+    .meta { display: block; font-size: 11px; opacity: 0.5; margin-top: 5px; }
+
+    .avatar-sidebar {
+      background: var(--surface); border-left: 1px solid var(--border);
+      display: flex; flex-direction: column; align-items: center; padding: 20px; gap: 12px; overflow-y: auto;
+    }
+    .avatar-container { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .avatar-face {
+      width: 140px; height: 140px; border-radius: 50%;
+      background: radial-gradient(circle, #1a4a2a, #0b6b3a); position: relative;
+      border: 3px solid var(--primary); box-shadow: 0 0 25px rgba(11,107,58,0.4); overflow: hidden;
+    }
+    .avatar-container.client-mode .avatar-face { background: radial-gradient(circle, #4a1a1a, #6b0b0b); border-color: var(--danger); box-shadow: 0 0 25px rgba(231,76,60,0.4); }
+    .eye { position: absolute; top: 38%; width: 26px; height: 26px; background: #fff; border-radius: 50%; }
+    .eye::after { content: ''; position: absolute; top: 6px; left: 6px; width: 10px; height: 10px; background: #000; border-radius: 50%; }
+    .eye-l { left: 30%; }
+    .eye-r { right: 30%; }
+    .avatar-container.client-mode .eye { background: #ffeaa7; }
+    .mouth { position: absolute; bottom: 32%; left: 50%; transform: translateX(-50%); width: 34px; height: 14px; background: #000; border-radius: 50%; border: 2.5px solid #000; }
+    .avatar-container.client-mode .mouth { background: var(--danger); border-color: var(--danger); }
+    .talking .mouth { animation: talk 0.35s infinite alternate; }
+    @keyframes talk { from { height: 10px; border-radius: 50%; } to { height: 22px; border-radius: 40% 40% 30% 30%; } }
+    .avatar-name { font-weight: 700; font-size: 15px; letter-spacing: 1px; }
+    .avatar-mood { font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .avatar-container.client-mode .avatar-mood { color: var(--danger); font-weight: 700; }
+    .detail-card { width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-top: auto; }
+    .detail-card h4 { font-size: 13px; margin-bottom: 8px; color: var(--primary); }
+
+    .web-panel {
+      position: absolute; inset: 0; background: var(--surface); z-index: 60; display: none; flex-direction: column;
+    }
+    .web-header { display: flex; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--card); }
+    .web-header input { flex: 1; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+    .web-header button { padding: 8px 14px; border-radius: 10px; border: none; background: var(--primary); color: #fff; cursor: pointer; font-weight: 700; font-size: 13px; }
+    .web-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .web-shortcut { flex: 0 0 auto; background: var(--card); border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: 12px; font-size: 12px; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .web-shortcut:hover { background: var(--primary); border-color: var(--primary); }
+    .web-body { flex: 1; background: #000; display: flex; align-items: center; justify-content: center; position: relative; overflow: auto; }
+    .web-note { color: var(--text-muted); font-size: 14px; text-align: center; padding: 20px; }
+
+    .bottom-bar { background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; z-index: 100; gap: 10px; }
+    .presence-btn { background: var(--danger); border: none; color: #fff; width: 52px; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
+    .presence-btn.present { background: var(--primary); }
+    .presence-btn.web-active { background: var(--accent); color: #000; }
+    .quick-actions { display: flex; gap: 10px; flex: 1; }
+    .quick-btn { flex: 1; background: var(--card); border: 1px solid var(--border); color: var(--text); height: 52px; border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; font-size: 11px; font-weight: 700; }
+    .quick-btn i { font-size: 20px; }
+    .quick-btn:hover { background: var(--primary); border-color: var(--primary); }
+    .quick-btn.active { background: var(--danger); border-color: var(--danger); }
+    .big-mic { width: 68px; height: 68px; background: var(--primary); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 26px; box-shadow: 0 0 24px rgba(11,107,58,0.5); cursor: pointer; border: none; flex-shrink: 0; }
+    .big-mic:active { transform: scale(0.92); }
+    .big-mic.listening { background: var(--danger); animation: pulse 1.5s infinite; }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(231,76,60,0.7); } 70% { box-shadow: 0 0 0 14px rgba(231,76,60,0); } 100% { box-shadow: 0 0 0 0 rgba(231,76,60,0); } }
+
+    #toast { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.9); color: #fff; padding: 20px 36px; border-radius: 16px; font-size: 18px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity 0.3s; z-index: 300; text-align: center; border: 1px solid var(--primary); }
+    #toast.show { opacity: 1; }
+    .leaflet-control-attribution { display: none; }
+  </style>
+</head>
+<body>
+  <div class="dashboard">
+    <header>
+      <div class="status-row">
+        <div class="pill off" id="pilot-pill"><span class="dot"></span> Pilote absent</div>
+        <div class="pill off" id="client-pill"><span class="dot"></span> Clients : Non</div>
+        <div class="pill off" id="gps-pill"><span class="dot"></span> GPS : Off</div>
+      </div>
+      <div id="clock">00:00</div>
+    </header>
+
+    <div class="main">
+      <div class="content">
+        <div class="left-col">
+          <div class="top-row">
+            <div class="side-stack">
+              <div class="camera-wrap" id="camera-wrap">
+                <video id="camera" autoplay playsinline muted></video>
+                <canvas id="motionCanvas" width="160" height="120"></canvas>
+                <div class="camera-overlay" id="camera-overlay">
+                  <div id="cam-status" style="color:#fff; font-weight:700;">Capteur arrêté</div>
+                  <button id="start-cam" class="presence-btn" style="width:auto; height:auto; padding:8px 14px; font-size:13px;">
+                    <i class="fa-solid fa-eye"></i>&nbsp;Activer caméra
+                  </button>
+                </div>
+              </div>
+              <div id="map"></div>
+            </div>
+            <div class="chat-zone" id="chat"></div>
+          </div>
+        </div>
+
+        <aside class="avatar-sidebar">
+          <div class="avatar-container" id="avatar">
+            <div class="avatar-face" id="avatar-face">
+              <div class="eye eye-l"></div>
+              <div class="eye eye-r"></div>
+              <div class="mouth" id="mouth"></div>
+            </div>
+            <div class="avatar-name">Teranga</div>
+            <div class="avatar-mood" id="avatar-mood">Normal</div>
+          </div>
+          <div class="detail-card" id="detail-card" style="display:none;">
+            <h4 id="detail-titre">Destination</h4>
+            <div id="detail-desc" style="font-size:13px; color:var(--text-muted);"></div>
+            <div id="detail-meteo" style="font-size:12px; color:var(--accent); margin-top:6px;"></div>
+          </div>
+        </aside>
+      </div>
+
+      <div id="web-panel" class="web-panel">
+        <div class="web-header">
+          <input type="text" id="web-url" placeholder="youtube.com, tiktok.com, wa.me…">
+          <button id="web-go">Ouvrir</button>
+          <button id="web-close"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="web-shortcuts">
+          <button class="web-shortcut" data-url="https://www.youtube.com"><i class="fa-brands fa-youtube"></i> YouTube</button>
+          <button class="web-shortcut" data-url="https://www.tiktok.com"><i class="fa-brands fa-tiktok"></i> TikTok</button>
+          <button class="web-shortcut" data-url="https://wa.me"><i class="fa-brands fa-whatsapp"></i> WhatsApp</button>
+          <button class="web-shortcut" data-url="https://www.google.com"><i class="fa-solid fa-globe"></i> Google</button>
+          <button class="web-shortcut" id="btn-audio"><i class="fa-solid fa-music"></i> Audio</button>
+          <button class="web-shortcut" id="btn-video"><i class="fa-solid fa-video"></i> Vidéo</button>
+        </div>
+        <div class="web-body">
+          <div id="web-media" style="display:none;width:100%;height:100%;background:#000;align-items:center;justify-content:center;"></div>
+          <div id="web-note" class="web-note">Ces sites s'ouvrent dans un nouvel onglet (ils refusent l'affichage intégré).<br>Pour lire un fichier local, utilisez Audio ou Vidéo.</div>
+        </div>
+        <input type="file" id="file-audio" accept="audio/*" style="display:none">
+        <input type="file" id="file-video" accept="video/*" style="display:none">
+      </div>
+    </div>
+
+    <footer class="bottom-bar">
+      <button class="presence-btn" id="presence-btn" title="Je suis Kabou" aria-label="Je suis Kabou">
+        <i class="fa-solid fa-person"></i>
+      </button>
+
+      <div class="quick-actions">
+        <button class="quick-btn" data-ask="météo aujourd'hui"><i class="fa-solid fa-cloud-sun"></i><span>Météo</span></button>
+        <button class="quick-btn" data-ask="itinéraire"><i class="fa-solid fa-route"></i><span>Itinéraire</span></button>
+        <button class="quick-btn" data-ask="que voir à Dakar"><i class="fa-solid fa-landmark"></i><span>Guide</span></button>
+        <button class="quick-btn" id="btn-client-mode"><i class="fa-solid fa-users"></i><span>Mode Client</span></button>
+      </div>
+
+      <button class="presence-btn" id="btn-gps" title="GPS automatique" aria-label="Activer le GPS">
+        <i class="fa-solid fa-location-dot"></i>
+      </button>
+      <button class="presence-btn" id="btn-web" title="Navigateur Web" aria-label="Navigateur Web">
+        <i class="fa-solid fa-globe"></i>
+      </button>
+      <button class="big-mic" id="big-mic" title="Parler" aria-label="Parler">
+        <i class="fa-solid fa-microphone"></i>
+      </button>
+    </footer>
+  </div>
+
+  <div id="toast"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+/* ======================================================== ÉTAT */
+let presence = false;
+let clientMode = false;
+let camActive = false;
+let gpsActive = false;
+let watchId = null;
+let lastAnnounced = null;
+let map = null;
+let positionMarker = null;
+let positionCircle = null;
+let currentDestination = null;
+let cameraStream = null;
+let motionLoopId = null;
+let prevFrame = null;
+let lastMotionCheck = 0;
+let voiceUnlocked = false;
+
+const chat = document.getElementById('chat');
+const bigMic = document.getElementById('big-mic');
+const presenceBtn = document.getElementById('presence-btn');
+const pilotPill = document.getElementById('pilot-pill');
+const clientPill = document.getElementById('client-pill');
+const gpsPill = document.getElementById('gps-pill');
+const btnGps = document.getElementById('btn-gps');
+const avatar = document.getElementById('avatar');
+const avatarMood = document.getElementById('avatar-mood');
+
+/* ======================================================== HORLOGE */
+function maintenant() {
+  return new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+function updateClock() {
+  document.getElementById('clock').textContent = maintenant();
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+/* ======================================================== VOIX & AVATAR */
+function parler(texte, options = {}) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(texte);
+  u.lang = 'fr-FR';
+  u.rate = options.rate || 1;
+  u.pitch = options.pitch || 1;
+  u.volume = options.volume || 1;
+  u.onstart = () => avatar.classList.add('talking');
+  u.onend = () => avatar.classList.remove('talking');
+  u.onerror = () => avatar.classList.remove('talking');
+  speechSynthesis.speak(u);
+}
+
+function ajouterMessage(texte, qui, options = {}) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + qui;
+  if (qui === 'guide' && clientMode) d.classList.add('client-mode');
+  d.textContent = texte;
+  if (options.meta) {
+    const m = document.createElement('span');
+    m.className = 'meta';
+    m.textContent = options.meta;
+    d.appendChild(m);
+  }
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2000);
+}
+
+/* Les navigateurs bloquent la voix tant qu'il n'y a pas eu de geste de l'utilisateur.
+   Au premier toucher, on dit la phrase d'accueil. */
+function debloquerVoix() {
+  if (voiceUnlocked) return;
+  voiceUnlocked = true;
+  parler("Salaam aleykum. Teranga Drive GPS est prêt. Activez la caméra et le GPS pour commencer.");
+}
+document.addEventListener('click', debloquerVoix, { once: true });
+document.addEventListener('touchstart', debloquerVoix, { once: true });
+
+/* ======================================================== PRÉSENCE (caméra) */
+const video = document.getElementById('camera');
+const canvas = document.getElementById('motionCanvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const camStatus = document.getElementById('cam-status');
+const startCamBtn = document.getElementById('start-cam');
+const cameraOverlay = document.getElementById('camera-overlay');
+
+function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast("Caméra non supportée sur ce navigateur");
+    return;
+  }
+  /* 'user' = caméra avant, tournée vers le conducteur */
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320, height: 240 }, audio: false })
+    .then(stream => {
+      cameraStream = stream;
+      video.srcObject = stream;
+      camActive = true;
+      camStatus.textContent = "Caméra active – détection…";
+      startCamBtn.style.display = "none";
+      cameraOverlay.style.background = 'transparent';
+      cameraOverlay.style.pointerEvents = 'none';
+      camStatus.style.display = 'none';
+      prevFrame = null;
+      motionLoop();
+    })
+    .catch(err => {
+      toast("Impossible d'accéder à la caméra (utilisez le bouton manuel)");
+      console.error(err);
+    });
+}
+
+function motionLoop(ts) {
+  if (!camActive) return;
+  motionLoopId = requestAnimationFrame(motionLoop);
+  if (!video.readyState || video.readyState < 2) return;
+  /* On analyse environ 5 images par seconde, pas plus. */
+  if (ts && ts - lastMotionCheck < 200) return;
+  lastMotionCheck = ts || 0;
+
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  const curr = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  if (prevFrame) {
+    let diff = 0;
+    for (let i = 0; i < curr.length; i += 4) {
+      diff += Math.abs(curr[i] - prevFrame[i]) + Math.abs(curr[i + 1] - prevFrame[i + 1]) + Math.abs(curr[i + 2] - prevFrame[i + 2]);
+    }
+    const meanDiff = diff / (curr.length / 4);
+    if (meanDiff > 18 && !presence) {
+      detecterPresence(true);
+    }
+  }
+  prevFrame = curr;
+}
+
+function detecterPresence(valeur) {
+  presence = valeur;
+  presenceBtn.className = presence ? 'presence-btn present' : 'presence-btn';
+  presenceBtn.innerHTML = presence ? '<i class="fa-solid fa-person-circle-check"></i>' : '<i class="fa-solid fa-person"></i>';
+  pilotPill.className = presence ? 'pill on' : 'pill off';
+  pilotPill.innerHTML = `<span class="dot"></span> ${presence ? 'Pilote détecté (Kabou)' : 'Pilote absent'}`;
+
+  if (presence) {
+    const m = "Bonjour Kabou. Je suis Teranga, votre assistant de bord. Bienvenue dans la voiture.";
+    ajouterMessage(m, 'guide', { meta: maintenant() });
+    parler(m);
+    toast("Présence détectée : Kabou");
+  } else {
+    const m = "Kabou a quitté le véhicule. Mode veille activé.";
+    ajouterMessage(m, 'guide', { meta: maintenant() });
+    parler(m);
+  }
+}
+
+startCamBtn.onclick = startCamera;
+presenceBtn.onclick = () => detecterPresence(!presence);
+
+/* ======================================================== MODE CLIENT */
+function toggleClientMode() {
+  clientMode = !clientMode;
+  document.getElementById('btn-client-mode').classList.toggle('active', clientMode);
+  clientPill.className = clientMode ? 'pill on' : 'pill off';
+  clientPill.innerHTML = `<span class="dot"></span> Clients : ${clientMode ? 'DÉTECTÉS' : 'Non'}`;
+  avatar.classList.toggle('client-mode', clientMode);
+  avatarMood.textContent = clientMode ? 'Mécontent (clients)' : 'Normal';
+
+  if (clientMode) {
+    const m = "Ah… des clients. Je suis obligé de vous parler. Bonjour. Quoi encore ?";
+    ajouterMessage(m, 'guide', { meta: maintenant() });
+    parler(m, { rate: 1.05, pitch: 1.1 });
+    toast("Mode client activé – Teranga n'est pas content");
+  } else {
+    const m = "Les clients sont partis. Enfin le calme.";
+    ajouterMessage(m, 'guide', { meta: maintenant() });
+    parler(m);
+  }
+}
+document.getElementById('btn-client-mode').onclick = toggleClientMode;
+
+/* ======================================================== CARTE */
+function initCarte(lat, lon, zoom) {
+  if (map) return;
+  map = L.map('map', { zoomControl: false }).setView([lat, lon], zoom);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '' }).addTo(map);
+  L.control.zoom({ position: 'topright' }).addTo(map);
+}
+initCarte(14.5, -16.5, 6);
+
+/* ======================================================== GPS */
+const ZONES_GPS = [
+  { id: 'dakar', nom: 'Dakar', region: 'Dakar', coords: [14.7167, -17.4677], rayon: 10,
+    histoire: "Bienvenue à Dakar, la capitale du Sénégal. Vous pouvez voir le Monument de la Renaissance africaine, le Musée des Civilisations noires et la pointe des Almadies au coucher du soleil." },
+  { id: 'saint-louis', nom: 'Saint-Louis', region: 'Saint-Louis', coords: [16.0333, -16.5], rayon: 8,
+    histoire: "Vous arrivez à Saint-Louis, ancienne capitale de l'AOF, classée à l'UNESCO. Ne manquez pas le pont Faidherbe, le quartier de Guet Ndar et une balade en calèche au coucher du soleil." },
+  { id: 'thies', nom: 'Thiès', region: 'Thiès', coords: [14.7833, -16.9333], rayon: 8,
+    histoire: "Bienvenue à Thiès, ville ferroviaire et artisanale. Découvrez ses tapis, son marché et son musée régional." },
+  { id: 'ziguinchor', nom: 'Ziguinchor', region: 'Casamance', coords: [12.5667, -16.2667], rayon: 12,
+    histoire: "Vous entrez en Casamance, à Ziguinchor. Profitez des plages de Cap Skirring, des forêts de palmiers et de la culture diola." },
+  { id: 'kaolack', nom: 'Kaolack', region: 'Kaolack', coords: [14.1833, -16.0833], rayon: 8,
+    histoire: "Bienvenue à Kaolack, ville religieuse et grand marché. Goûtez au thé à la menthe et aux spécialités arachidières." },
+  { id: 'tambacounda', nom: 'Tambacounda', region: 'Tambacounda', coords: [13.77, -13.67], rayon: 15,
+    histoire: "Vous arrivez à Tambacounda, porte de l'est du Sénégal. C'est le point de départ pour le parc national du Niokolo-Koba." },
+  { id: 'fatick', nom: 'Fatick', region: 'Fatick', coords: [14.3333, -16.4167], rayon: 8,
+    histoire: "Bienvenue à Fatick, dans le delta du Sine-Saloum. Découvrez les mangroves, les îles de coquillages et les pirogues traditionnelles." },
+  { id: 'louga', nom: 'Louga', region: 'Louga', coords: [15.6167, -16.2333], rayon: 8,
+    histoire: "Bienvenue à Louga, ville du nord connue pour ses traditions peules et son élevage." },
+  { id: 'kolda', nom: 'Kolda', region: 'Kolda', coords: [12.8833, -14.95], rayon: 8,
+    histoire: "Vous entrez à Kolda, en Haute-Casamance. Une région verte, connue pour ses fruits et son artisanat." },
+  { id: 'diourbel', nom: 'Diourbel', region: 'Diourbel', coords: [14.65, -16.2333], rayon: 8,
+    histoire: "Bienvenue à Diourbel, ville historique du bassin arachidier, avec sa grande mosquée et ses marchés animés." },
+  { id: 'mbour', nom: 'Mbour', region: 'Thiès', coords: [14.4417, -16.975], rayon: 8,
+    histoire: "Bienvenue à Mbour, station balnéaire proche de Saly. Plages, hôtels et activités nautiques vous attendent." }
+];
+
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 +
+            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function trouverZone(lat, lon) {
+  let meilleure = null;
+  let dMin = Infinity;
+  for (const z of ZONES_GPS) {
+    const d = haversine(lat, lon, z.coords[0], z.coords[1]);
+    if (d <= z.rayon && d < dMin) { meilleure = z; dMin = d; }
+  }
+  return meilleure;
+}
+
+function varPrimaryCss() {
+  return getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#0b6b3a';
+}
+
+function afficherDetailGPS(zone) {
+  document.getElementById('detail-titre').textContent = zone.nom;
+  document.getElementById('detail-desc').textContent = zone.histoire;
+  document.getElementById('detail-meteo').textContent = "Zone GPS détectée";
+  document.getElementById('detail-card').style.display = 'block';
+}
+
+function surPosition(pos) {
+  const { latitude, longitude, accuracy } = pos.coords;
+  map.setView([latitude, longitude], 12, { animate: true });
+
+  if (positionMarker) map.removeLayer(positionMarker);
+  if (positionCircle) map.removeLayer(positionCircle);
+  positionMarker = L.marker([latitude, longitude]).addTo(map).bindPopup("Vous êtes ici");
+  positionCircle = L.circle([latitude, longitude], { radius: accuracy, color: varPrimaryCss() }).addTo(map);
+
+  const zone = trouverZone(latitude, longitude);
+  if (zone && zone.id !== lastAnnounced) {
+    lastAnnounced = zone.id;
+    currentDestination = zone;
+    ajouterMessage(`📍 Vous entrez à ${zone.nom} (${zone.region})`, 'system', { meta: maintenant() });
+    parler(zone.histoire);
+    toast(`Zone détectée : ${zone.nom}`);
+    afficherDetailGPS(zone);
+  } else if (!zone) {
+    lastAnnounced = null;
+  }
+}
+
+function activerGPS() {
+  if (!navigator.geolocation) {
+    toast("Le GPS n'est pas supporté sur cet appareil");
+    return;
+  }
+  gpsActive = !gpsActive;
+  btnGps.className = gpsActive ? 'presence-btn present' : 'presence-btn';
+  gpsPill.className = gpsActive ? 'pill on' : 'pill off';
+  gpsPill.innerHTML = `<span class="dot"></span> GPS : ${gpsActive ? 'Actif' : 'Off'}`;
+
+  if (gpsActive) {
+    watchId = navigator.geolocation.watchPosition(
+      surPosition,
+      err => {
+        toast("Erreur GPS : autorisez la localisation");
+        console.error(err);
+        gpsActive = false;
+        btnGps.className = 'presence-btn';
+        gpsPill.className = 'pill off';
+        gpsPill.innerHTML = '<span class="dot"></span> GPS : Off';
+      },
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 10000 }
+    );
+    toast("GPS activé – Teranga vous parlera à chaque entrée de ville");
+  } else {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    lastAnnounced = null;
+    toast("GPS désactivé");
+  }
+}
+btnGps.onclick = activerGPS;
+
+/* ======================================================== NAVIGATEUR WEB */
+const webPanel = document.getElementById('web-panel');
+const webMedia = document.getElementById('web-media');
+const webNote = document.getElementById('web-note');
+const btnWeb = document.getElementById('btn-web');
+
+function toggleWebPanel(forceOpen) {
+  const ouvrir = typeof forceOpen === 'boolean' ? forceOpen : webPanel.style.display !== 'flex';
+  webPanel.style.display = ouvrir ? 'flex' : 'none';
+  btnWeb.classList.toggle('web-active', ouvrir);
+}
+
+function viderMedia() {
+  webMedia.querySelectorAll('audio, video').forEach(m => { m.pause(); URL.revokeObjectURL(m.src); });
+  webMedia.innerHTML = '';
+  webMedia.style.display = 'none';
+  webNote.style.display = 'block';
+}
+
+function ouvrirSite(url) {
+  document.getElementById('web-url').value = url;
+  window.open(url, '_blank', 'noopener');
+  toast("Ouverture : " + url);
+}
+
+document.querySelectorAll('.web-shortcut[data-url]').forEach(b => {
+  b.onclick = () => ouvrirSite(b.dataset.url);
+});
+
+document.getElementById('web-go').onclick = () => {
+  let url = document.getElementById('web-url').value.trim();
+  if (!url) return;
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  ouvrirSite(url);
+};
+
+document.getElementById('web-close').onclick = () => {
+  viderMedia();
+  toggleWebPanel(false);
+};
+
+btnWeb.onclick = () => toggleWebPanel();
+
+document.getElementById('btn-audio').onclick = () => document.getElementById('file-audio').click();
+document.getElementById('btn-video').onclick = () => document.getElementById('file-video').click();
+
+function lireFichier(e, balise, style) {
+  const file = e.target.files[0];
+  if (!file) return;
+  viderMedia();
+  const el = document.createElement(balise);
+  el.controls = true;
+  el.autoplay = true;
+  el.src = URL.createObjectURL(file);
+  el.style.cssText = style;
+  webNote.style.display = 'none';
+  webMedia.style.display = 'flex';
+  webMedia.appendChild(el);
+  e.target.value = '';
+}
+document.getElementById('file-audio').onchange = e => lireFichier(e, 'audio', 'width:90%;max-width:600px;');
+document.getElementById('file-video').onchange = e => lireFichier(e, 'video', 'width:90%;max-height:70vh;');
+
+/* ======================================================== GUIDE */
+const DESTINATIONS = [
+  { nom: "Dakar", region: "Dakar", desc: "Capitale du Sénégal. Renaissance africaine, Musée des Civilisations noires, corniche.", coords: [14.7167, -17.4677] },
+  { nom: "Saint-Louis", region: "Saint-Louis", desc: "Ancienne capitale, pont Faidherbe, Guet Ndar, calèche au coucher du soleil.", coords: [16.0333, -16.5] },
+  { nom: "Gorée", region: "Dakar", desc: "Île de Gorée, Maison des Esclaves, ruelles colorées.", coords: [14.6667, -17.5] },
+  { nom: "Lac Rose", region: "Dakar", desc: "Lac Retba, reflets roses, récolte de sel.", coords: [14.8333, -17.2333] },
+  { nom: "Casamance", region: "Ziguinchor", desc: "Plages de Cap Skirring, forêts de palmiers, culture diola.", coords: [12.5667, -16.2667] },
+  { nom: "Saly", region: "Thiès", desc: "Station balnéaire, plages de sable fin, sports nautiques.", coords: [14.3767, -17.0869] },
+  { nom: "Djoudj", region: "Saint-Louis", desc: "Parc national des oiseaux, milliers de migrateurs.", coords: [16.4, -16.2833] }
+];
+
+function normaliser(s) {
+  return s.toLowerCase()
+    .replace(/[àáâäã]/g, 'a')
+    .replace(/[èéêë]/g, 'e')
+    .replace(/[ìíîï]/g, 'i')
+    .replace(/[òóôö]/g, 'o')
+    .replace(/[ùúûü]/g, 'u')
+    .replace(/ç/g, 'c')
+    .replace(/[-']/g, ' ');
+}
+
+async function getMeteo(lat = 14.7167, lon = -17.4677) {
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=Africa/Dakar`);
+    const j = await r.json();
+    return j.current;
+  } catch (e) {
+    return null;
+  }
+}
+
+function afficherCarte(dest) {
+  map.setView(dest.coords, 9, { animate: true });
+  L.marker(dest.coords).addTo(map).bindPopup(dest.nom);
+}
+
+function afficherDetail(dest) {
+  document.getElementById('detail-titre').textContent = dest.nom;
+  document.getElementById('detail-desc').textContent = dest.desc;
+  document.getElementById('detail-meteo').textContent = "Météo : chargement…";
+  document.getElementById('detail-card').style.display = 'block';
+  getMeteo(dest.coords[0], dest.coords[1]).then(m => {
+    document.getElementById('detail-meteo').textContent = m ? `Météo : ${m.temperature_2m} °C` : "Météo : indisponible";
+  });
+}
+
+function reponseGuide(question) {
+  const q = normaliser(question);
+  const found = DESTINATIONS.find(d => q.includes(normaliser(d.nom)));
+  if (found) {
+    currentDestination = found;
+    afficherCarte(found);
+    afficherDetail(found);
+    return `${found.nom} – ${found.region}\n${found.desc}`;
+  }
+  const reponsesDefaut = [
+    "Je ne comprends pas votre demande. Parlez plus clairement.",
+    "Encore une question ? Je suis un assistant de bord, pas un oracle.",
+    "Je n'ai pas d'information sur cela dans mes bases de données de voiture.",
+    "Veuillez reformuler. Je ne suis pas sûr d'avoir bien entendu."
+  ];
+  return reponsesDefaut[Math.floor(Math.random() * reponsesDefaut.length)];
+}
+
+/* ======================================================== ITINÉRAIRE */
+let routeLayer = null;
+let destMarker = null;
+let attenteItineraire = false;
+
+function formaterDuree(sec) {
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} minutes`;
+  const h = Math.floor(min / 60);
+  const r = min % 60;
+  return r === 0 ? `${h} heures` : `${h} heures ${r}`;
+}
+
+function formaterDistance(m) {
+  return m < 1000 ? `${Math.round(m)} mètres` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} kilomètres`;
+}
+
+function positionDepart() {
+  return new Promise(resolve => {
+    const defaut = { lat: 14.7167, lon: -17.4677, reel: false };
+    if (!navigator.geolocation) return resolve(defaut);
+    navigator.geolocation.getCurrentPosition(
+      p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude, reel: true }),
+      () => resolve(defaut),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+    );
+  });
+}
+
+async function trouverDestination(texte) {
+  const q = normaliser(texte);
+  const connue = DESTINATIONS.find(d => q.includes(normaliser(d.nom)));
+  if (connue) return { nom: connue.nom, lat: connue.coords[0], lon: connue.coords[1] };
+  const zone = ZONES_GPS.find(z => q.includes(normaliser(z.nom)));
+  if (zone) return { nom: zone.nom, lat: zone.coords[0], lon: zone.coords[1] };
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=sn&accept-language=fr&q=${encodeURIComponent(texte)}`;
+    const r = await fetch(url);
+    const j = await r.json();
+    if (j.length) {
+      return { nom: j[0].display_name.split(',')[0], lat: parseFloat(j[0].lat), lon: parseFloat(j[0].lon) };
+    }
+  } catch (e) {
+    console.error(e);
+  }
+  return null;
+}
+
+function extraireLieu(question) {
+  return question
+    .replace(/itinéraire|itineraire|route|emmène-moi|emmene-moi|emmène moi|emmene moi|je veux aller|veux aller|aller|direction|vers|pour|jusqu'à|jusqu’à|à|au|en|chez/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function calculerItineraire(lieu) {
+  const dest = await trouverDestination(lieu);
+  if (!dest) {
+    return "Je ne trouve pas ce lieu au Sénégal. Pouvez-vous préciser le nom de la ville ou du quartier ?";
+  }
+  const dep = await positionDepart();
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${dep.lon},${dep.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
+    const r = await fetch(url);
+    const j = await r.json();
+    if (j.code !== 'Ok' || !j.routes || !j.routes.length) {
+      return `Je n'arrive pas à trouver de route vers ${dest.nom}.`;
+    }
+    const route = j.routes[0];
+
+    if (routeLayer) map.removeLayer(routeLayer);
+    if (destMarker) map.removeLayer(destMarker);
+    routeLayer = L.geoJSON(route.geometry, { style: { color: '#f2c230', weight: 5, opacity: 0.9 } }).addTo(map);
+    destMarker = L.marker([dest.lat, dest.lon]).addTo(map).bindPopup(dest.nom);
+    map.fitBounds(routeLayer.getBounds(), { padding: [30, 30] });
+
+    document.getElementById('detail-titre').textContent = `Itinéraire : ${dest.nom}`;
+    document.getElementById('detail-desc').textContent = `${formaterDistance(route.distance)} – environ ${formaterDuree(route.duration)}`;
+    document.getElementById('detail-meteo').textContent = dep.reel ? "Départ : votre position" : "Départ : Dakar (GPS indisponible)";
+    document.getElementById('detail-card').style.display = 'block';
+
+    const depart = dep.reel ? "depuis votre position" : "depuis Dakar, faute de position GPS";
+    return `Itinéraire vers ${dest.nom} ${depart} : ${formaterDistance(route.distance)}, environ ${formaterDuree(route.duration)} en voiture. Je l'ai tracé sur la carte.`;
+  } catch (e) {
+    console.error(e);
+    return "Je n'ai pas pu calculer l'itinéraire. Vérifiez la connexion internet.";
+  }
+}
+
+async function traiterQuestion(question) {
+  ajouterMessage(question, 'touriste', { meta: maintenant() });
+  setTimeout(async () => {
+    const qn = normaliser(question);
+    let reponse;
+
+    const veutItineraire = /itineraire|route|aller|emmene|direction/.test(qn);
+    const veutMeteo = qn.includes('meteo') || qn.includes('temps');
+
+    if (veutItineraire) {
+      const lieu = extraireLieu(question);
+      if (lieu.length < 2) {
+        attenteItineraire = true;
+        reponse = "Où voulez-vous aller ? Dites par exemple : Saint-Louis ou Kaolack.";
+      } else {
+        attenteItineraire = false;
+        reponse = await calculerItineraire(lieu);
+      }
+    } else if (attenteItineraire) {
+      attenteItineraire = false;
+      reponse = await calculerItineraire(question);
+    } else if (veutMeteo) {
+      const m = await getMeteo(14.7167, -17.4677);
+      reponse = m
+        ? `À Dakar, il fait actuellement ${m.temperature_2m} °C. Il fait chaud, comme d'habitude au Sénégal.`
+        : "Je n'ai pas pu récupérer la météo.";
+    } else {
+      reponse = reponseGuide(question);
+    }
+
+    if (clientMode) {
+      const prefixes = ["Ah, un client parle. ", "Encore vous ? ", "Je dois répondre à un client. ", "Bonjour, client gênant. ", "Sûrement une demande idiote, mais voilà : "];
+      reponse = prefixes[Math.floor(Math.random() * prefixes.length)] + reponse;
+    }
+    ajouterMessage(reponse, 'guide', { meta: maintenant() });
+    parler(reponse, { rate: clientMode ? 1.05 : 1 });
+  }, 400);
+}
+
+/* ======================================================== COMMANDES */
+function ask(q) {
+  if (!presence) { toast("Détectez votre présence d'abord"); return; }
+  traiterQuestion(q);
+}
+document.querySelectorAll('.quick-btn[data-ask]').forEach(b => {
+  b.onclick = () => ask(b.dataset.ask);
+});
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (Recognition) {
+  bigMic.onclick = () => {
+    if (!presence) { toast("Détectez votre présence d'abord"); return; }
+    const rec = new Recognition();
+    rec.lang = 'fr-FR';
+    rec.continuous = false;
+    rec.interimResults = false;
+    const fin = () => {
+      bigMic.classList.remove('listening');
+      bigMic.innerHTML = '<i class="fa-solid fa-microphone"></i>';
+    };
+    rec.onstart = () => {
+      bigMic.classList.add('listening');
+      bigMic.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i>';
+      toast("Écoute…");
+    };
+    rec.onend = fin;
+    rec.onresult = e => traiterQuestion(e.results[0][0].transcript);
+    rec.onerror = () => { toast("Erreur de reconnaissance"); fin(); };
+    rec.start();
+  };
+} else {
+  bigMic.style.opacity = '0.4';
+  bigMic.title = "Micro non disponible";
+}
+
+/* ======================================================== INIT */
+ajouterMessage("Salaam aleykum. Teranga Drive GPS est prêt. Activez la caméra et le GPS pour commencer.", 'guide', { meta: maintenant() });
+  </script>
+</body>
+</html>
